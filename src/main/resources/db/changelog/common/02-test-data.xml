@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+                            http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!-- Stałe UUID, żeby curle z README działały bez kopiowania identyfikatorów. -->
+    <changeSet id="common-test-data-products" author="poc">
+        <sql>
+            INSERT INTO product (id, code, name, price) VALUES
+                ('00000000-0000-0000-0000-000000000001', 'P001', 'Laptop', 3999.00),
+                ('00000000-0000-0000-0000-000000000002', 'P002', 'Book',     59.90),
+                ('00000000-0000-0000-0000-000000000003', 'P003', 'Coffee',   12.50),
+                ('00000000-0000-0000-0000-000000000004', 'P004', 'Tablet',  899.00);
+        </sql>
+    </changeSet>
+
+</databaseChangeLog>

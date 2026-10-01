@@ -1,0 +1,29 @@
+server:
+  port: 8777
+
+spring:
+  application:
+    name: multitenancy-poc
+  datasource:
+    url: jdbc:postgresql://localhost:5777/poc
+    username: poc
+    password: poc
+  jpa:
+    # Sesja Hibernate otwiera się dopiero w @Transactional, gdy interceptor już ustawił tenanta.
+    open-in-view: false
+    hibernate:
+      # Strukturą zarządza tylko Liquibase. "validate" nie zadziała: walidacja odbywa się bez tenanta
+      # i nie znajduje tabel tenantów.
+      ddl-auto: none
+  liquibase:
+    # Auto-konfiguracja migruje jeden schemat. Tu migracje uruchamia config/DatabaseMigrations dla każdego schematu.
+    enabled: false
+
+# Lista tenantów: id z nagłówka X-Tenant-Id -> schemat w bazie.
+# Nowy tenant = nowa linia + restart: DatabaseMigrations utworzy schemat i wykona w nim wszystkie migracje.
+poc:
+  tenants:
+    a: tenant_a
+    b: tenant_b
+    c: tenant_c
+    d: tenant_d
