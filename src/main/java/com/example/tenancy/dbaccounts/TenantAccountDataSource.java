@@ -17,8 +17,9 @@ import org.springframework.jdbc.datasource.AbstractDataSource;
  * DataSource, który wybiera KONTO bazodanowe na podstawie tenanta bieżącego requestu.
  *
  * <pre>
- *   request tenanta B  ->  połączenie z puli konta tenant_b_app  (widzi tylko tenant_b i common)
- *   brak tenanta       ->  połączenie właściciela "poc"          (start aplikacji, migracje, raporty admina)
+ *   request tenanta B        ->  pula konta tenant_b_app       (widzi tylko tenant_b i common)
+ *   request tenanta ogólnego ->  pula konta tenant_global_app  (czyta wszystkie schematy, nic nie zapisuje)
+ *   brak tenanta             ->  połączenie właściciela "poc"  (start aplikacji, migracje, raporty admina)
  * </pre>
  *
  * <p>Każde konto ma własną pulę połączeń, bo konto wybiera się przy logowaniu do bazy i połączenia

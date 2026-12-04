@@ -1,9 +1,9 @@
 package com.example.tenancy.dbaccounts;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import com.example.tenancy.multitenancy.Tenant;
-import com.example.tenancy.multitenancy.TenantContext;
 import com.example.tenancy.multitenancy.TenantRegistry;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -34,26 +34,33 @@ class DbAccountCheckController {
 
     @GetMapping("/api/db-accounts/checks")
     List<Check> checks() {
-        Tenant me = TenantContext.current().orElseThrow();
-        Tenant other = registry.all().stream().filter(tenant -> !tenant.equals(me)).findFirst().orElseThrow();
+        List<Check> checks = new ArrayList<>();
+        checks.add(query("who-am-i", "SELECT current_user"));
 
-        return List.of(
-                query("who-am-i", "SELECT current_user"),
+        // Tabela orders w schemacie każdego tenanta: odczyt i zapis (UPDATE, który nie zmienia żadnego wiersza).
+        // Zwykły tenant: swój schemat tak, cudze nie. Tenant ogólny: odczyt wszędzie, zapis nigdzie.
+        for (Tenant tenant : registry.all()) {
+            checks.add(query("read-" + tenant.schema(), "SELECT count(*) FROM %s.orders".formatted(tenant.schema())));
+            checks.add(update("write-" + tenant.schema(),
+                    "UPDATE %s.orders SET quantity = quantity WHERE false".formatted(tenant.schema())));
+        }
 
-                // Tabele: własny schemat i common tak, cudzy schemat i reporting nie.
-                query("own-schema", "SELECT count(*) FROM %s.orders".formatted(me.schema())),
-                query("other-tenant-schema", "SELECT count(*) FROM %s.orders".formatted(other.schema())),
+        checks.addAll(List.of(
                 query("common-table-read", "SELECT count(*) FROM common.product"),
                 update("common-table-write", "UPDATE common.product SET price = price WHERE false"),
-                query("reporting-schema", "SELECT count(*) FROM reporting.all_orders"),
 
-                // Widoki w common czytające tabele wszystkich tenantów (db/changelog/common-views).
+                // Widok security_invoker dla tenanta ogólnego (db/changelog/reporting.sql).
+                query("reporting-view",
+                        "SELECT tenant_id, count(*) AS orders FROM reporting.all_orders GROUP BY tenant_id ORDER BY tenant_id"),
+
+                // Widoki w common czytające tabele wszystkich tenantów (db/changelog/common-views.sql).
                 query("view-definer",
                         "SELECT tenant_id, count(*) AS orders FROM common.all_orders_definer GROUP BY tenant_id ORDER BY tenant_id"),
                 query("view-invoker",
                         "SELECT tenant_id, count(*) AS orders FROM common.all_orders_invoker GROUP BY tenant_id ORDER BY tenant_id"),
                 query("view-my-orders", "SELECT tenant_id, name FROM common.my_orders ORDER BY name"),
-                query("view-aggregate", "SELECT * FROM common.product_sales_total ORDER BY product_code"));
+                query("view-aggregate", "SELECT * FROM common.product_sales_total ORDER BY product_code")));
+        return checks;
     }
 
     private Check query(String name, String sql) {

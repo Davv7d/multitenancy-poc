@@ -7,12 +7,14 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
+import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * Wariant "osobne konto w bazie na tenanta": co PostgreSQL pozwala zrobić kontu tenanta A.
- * Zapytania wykonuje endpoint /api/db-accounts/checks na połączeniu konta tenant_a_app.
+ * Wariant "osobne konto w bazie na tenanta": co PostgreSQL pozwala zrobić kontu tenanta A (tenant_a_app)
+ * i kontu tenanta ogólnego (tenant_global_app). Zapytania wykonuje endpoint /api/db-accounts/checks
+ * na połączeniu konta tenanta z nagłówka.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -26,16 +28,51 @@ class DbAccountPerTenantTest {
     void requestOfTenantRunsOnItsOwnDatabaseAccount() {
         check("a", "who-am-i", "result[*].current_user").containsExactly("tenant_a_app");
         check("b", "who-am-i", "result[*].current_user").containsExactly("tenant_b_app");
+        check("global", "who-am-i", "result[*].current_user").containsExactly("tenant_global_app");
     }
 
     @Test
     void tenantAccountReachesOnlyItsOwnSchemaAndCommon() {
-        check("a", "own-schema", "allowed").containsExactly(true);
+        check("a", "read-tenant_a", "allowed").containsExactly(true);
+        check("a", "write-tenant_a", "allowed").containsExactly(true);
         check("a", "common-table-read", "allowed").containsExactly(true);
 
-        check("a", "other-tenant-schema", "allowed").containsExactly(false);
+        check("a", "read-tenant_b", "allowed").containsExactly(false);
+        check("a", "write-tenant_b", "allowed").containsExactly(false);
         check("a", "common-table-write", "allowed").containsExactly(false);
-        check("a", "reporting-schema", "allowed").containsExactly(false);
+        check("a", "reporting-view", "allowed").containsExactly(false);
+    }
+
+    @Test
+    void globalAccountReadsAllTenantSchemasButWritesToNone() {
+        check("global", "read-tenant_a", "allowed").containsExactly(true);
+        check("global", "read-tenant_b", "allowed").containsExactly(true);
+        check("global", "read-tenant_c", "allowed").containsExactly(true);
+        check("global", "read-tenant_d", "allowed").containsExactly(true);
+
+        check("global", "write-tenant_a", "allowed").containsExactly(false);
+        check("global", "common-table-write", "allowed").containsExactly(false);
+
+        check("global", "reporting-view", "result[*].tenant_id").containsExactly("a", "b", "c", "d");
+    }
+
+    @Test
+    void globalTenantReadsOrdersOfAllTenantsThroughHibernate_ordinaryTenantIsRejectedByDatabase() {
+        assertThat(allOrders("global", "")).hasStatusOk().bodyJson()
+                .extractingPath("$[*].tenantId").asArray().contains("a", "b", "c", "d");
+
+        assertThat(allOrders("global", "?tenantId=c")).hasStatusOk().bodyJson()
+                .extractingPath("$[*].tenantId").asArray().isNotEmpty().containsOnly("c");
+
+        assertThat(allOrders("a", ""))
+                .as("konto tenant_a_app nie ma dostępu do schematu reporting")
+                .hasStatus(403)
+                .bodyJson().extractingPath("$.detail").asString().contains("permission denied");
+    }
+
+    @Test
+    void globalTenantHasNoSchemaOfItsOwn_soTenantEndpointsRejectIt() {
+        assertThat(mvc.get().uri("/api/orders").header("X-Tenant-Id", "global")).hasStatus(403);
     }
 
     @Test
@@ -44,9 +81,11 @@ class DbAccountPerTenantTest {
     }
 
     @Test
-    void securityInvokerView_runsWithTenantRights_soWholeQueryIsRejected() {
+    void securityInvokerView_runsWithCallerRights_rejectsTenantButServesGlobalAccount() {
         check("a", "view-invoker", "allowed").containsExactly(false);
         check("a", "view-invoker", "result").singleElement().asString().contains("permission denied");
+
+        check("global", "view-invoker", "result[*].tenant_id").containsExactly("a", "b", "c", "d");
     }
 
     @Test
@@ -68,5 +107,9 @@ class DbAccountPerTenantTest {
                 .bodyJson()
                 .extractingPath("$[?(@.name == '%s')].%s".formatted(name, field))
                 .asArray();
+    }
+
+    private MvcTestResult allOrders(String tenant, String query) {
+        return mvc.get().uri("/api/all-orders" + query).header("X-Tenant-Id", tenant).exchange();
     }
 }

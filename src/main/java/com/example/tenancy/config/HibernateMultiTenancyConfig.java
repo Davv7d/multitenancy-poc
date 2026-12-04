@@ -61,6 +61,7 @@ class HibernateMultiTenancyConfig {
         };
 
         // Nazwa schematu zawsze z rejestru (whitelisty), nigdy bezpośrednio z requestu.
+        // Tenant ogólny dostaje schemat common: nie ma w nim tabel tenantów, a ich dane czyta przez widok.
         TenantSchemaMapper<String> schemaMapper = tenantId -> registry.require(tenantId).schema();
 
         return properties -> {

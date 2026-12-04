@@ -27,3 +27,5 @@ poc:
     b: tenant_b
     c: tenant_c
     d: tenant_d
+  # Tenant ogólny: nie ma własnego schematu, jego konto w bazie czyta dane wszystkich tenantów (tylko odczyt).
+  global-tenant: global
