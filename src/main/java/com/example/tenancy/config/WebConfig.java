@@ -7,7 +7,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 /**
  * Które endpointy działają w imieniu tenanta.
- * {@code /api/orders/**} wymaga nagłówka X-Tenant-Id. {@code /api/reports/**} celowo nie: raport czyta wszystkich tenantów.
+ * {@code /api/orders/**} i {@code /api/db-accounts/**} wymagają nagłówka X-Tenant-Id. {@code /api/reports/**} celowo nie: raport czyta wszystkich tenantów.
  */
 @Configuration
 class WebConfig implements WebMvcConfigurer {
@@ -20,6 +20,6 @@ class WebConfig implements WebMvcConfigurer {
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
-        registry.addInterceptor(tenantInterceptor).addPathPatterns("/api/orders/**");
+        registry.addInterceptor(tenantInterceptor).addPathPatterns("/api/orders/**", "/api/db-accounts/**");
     }
 }

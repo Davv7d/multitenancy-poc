@@ -12,5 +12,6 @@
     -->
     <include file="01-structure.xml" relativeToChangelogFile="true"/>
     <include file="02-test-data.xml" relativeToChangelogFile="true"/>
+    <include file="03-db-accounts.xml" relativeToChangelogFile="true"/>
 
 </databaseChangeLog>

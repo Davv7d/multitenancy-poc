@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+                            http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!--
+        Widoki w schemacie COMMON, które czytają tabele WSZYSTKICH tenantów.
+        Obiekty trafiają do common, ale changelog jest osobny i wykonywany NA KOŃCU (po migracjach tenantów),
+        bo widoki zależą od ich tabel. Historia migracji: common.databasechangelog (wspólna z changelogiem common).
+    -->
+    <include file="01-views.xml" relativeToChangelogFile="true"/>
+
+</databaseChangeLog>

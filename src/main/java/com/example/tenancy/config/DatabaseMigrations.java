@@ -21,7 +21,11 @@ import org.springframework.stereotype.Component;
  *   1. common     db/changelog/common     - raz;            tenanci mają FK do common.product, więc common idzie pierwszy
  *   2. tenant_*   db/changelog/tenant     - raz na tenanta; ten sam changelog, inny schemat, parametr ${tenant}
  *   3. reporting  db/changelog/reporting  - raz, na końcu;  widok all_orders czyta tabele wszystkich tenantów
+ *   4. common     db/changelog/common-views - raz, na końcu; widoki w common, które czytają tabele tenantów
  * </pre>
+ *
+ * <p>Migracje zawsze idą na koncie właściciela ("poc"): przy starcie nie ma tenanta, więc
+ * TenantAccountDataSource daje połączenie właściciela. Konta tenantów nie mają prawa do DDL.
  *
  * <p>Auto-konfiguracja Liquibase w Spring Boot uruchamia changelog raz, dla jednego schematu, dlatego jest
  * wyłączona i zastąpiona tą pętlą. {@code liquibaseSchema = schemat}, więc każdy schemat ma własną tabelę
@@ -46,10 +50,15 @@ class DatabaseMigrations implements InitializingBean {
         migrate("common", "common", Map.of());
 
         for (Tenant tenant : registry.all()) {
-            migrate("tenant", tenant.schema(), Map.of("tenant", tenant.id()));
+            migrate("tenant", tenant.schema(), Map.of(
+                    "tenant", tenant.id(),
+                    "schema", tenant.schema(),
+                    "dbUser", tenant.dbUser(),
+                    "dbPassword", tenant.dbPassword()));
         }
 
         migrate("reporting", "reporting", Map.of());
+        migrate("common-views", "common", Map.of());
     }
 
     /**

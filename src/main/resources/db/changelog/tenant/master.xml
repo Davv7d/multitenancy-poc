@@ -11,11 +11,13 @@
         DatabaseMigrations uruchamia go osobno dla każdego schematu (tenant_a, tenant_b, ...):
           defaultSchema   = tenant_x  -> tabele trafiają do schematu tenanta (changesety nie podają schematu),
           liquibaseSchema = tenant_x  -> historia w tenant_x.databasechangelog, osobna dla każdego tenanta,
-          parametr ${tenant}          -> id tenanta (a, b, c, d).
+          parametr ${tenant}          -> id tenanta (a, b, c, d),
+          parametry ${schema}, ${dbUser}, ${dbPassword} -> schemat i konto bazodanowe tenanta (03-db-account.xml).
 
         Zmianę struktury pisze się więc raz, a trafia do wszystkich tenantów.
     -->
     <include file="01-structure.xml" relativeToChangelogFile="true"/>
     <include file="02-test-data.xml" relativeToChangelogFile="true"/>
+    <include file="03-db-account.xml" relativeToChangelogFile="true"/>
 
 </databaseChangeLog>

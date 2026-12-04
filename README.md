@@ -85,6 +85,96 @@ Hibernate skleiłby różne wiersze w jeden obiekt, a kluczem musiałaby być pa
 
 ---
 
+## Wariant: osobne konto w bazie na tenanta
+
+Branch `feature/db-account-per-tenant`. Do tej pory izolacji pilnowała tylko aplikacja (ustawiała schemat na
+połączeniu), a wszystkie zapytania szły na jednym koncie `poc`, które widzi wszystko. Tutaj każdy tenant ma
+**własne konto w PostgreSQL**, a izolacji pilnuje dodatkowo baza.
+
+```text
+konto            rola grupowa    dostęp
+tenant_a_app  ─┐                 tenant_a.orders (SELECT/INSERT/UPDATE/DELETE)
+tenant_b_app  ─┼─► tenant_app ─► common.product (SELECT) + widoki w common (SELECT)
+tenant_c_app  ─┤
+tenant_d_app  ─┘                 schematy innych tenantów i reporting: brak jakichkolwiek uprawnień
+poc (właściciel)                 wszystko; migracje, raporty admina
+```
+
+| Co | Gdzie |
+|---|---|
+| konta, GRANT-y | [`common/03-db-accounts.xml`](src/main/resources/db/changelog/common/03-db-accounts.xml) (grupa `tenant_app`), [`tenant/03-db-account.xml`](src/main/resources/db/changelog/tenant/03-db-account.xml) (konto tenanta) |
+| wybór konta dla requestu | [`TenantAccountDataSource`](src/main/java/com/example/tenancy/dbaccounts/TenantAccountDataSource.java): osobna pula połączeń na konto, wybierana po tenancie z requestu; bez tenanta konto `poc` |
+| widoki w `common` po wszystkich tenantach | [`common-views/01-views.xml`](src/main/resources/db/changelog/common-views/01-views.xml) |
+| sprawdzenie | `GET /api/db-accounts/checks` ([`DbAccountCheckController`](src/main/java/com/example/tenancy/dbaccounts/DbAccountCheckController.java)), test [`DbAccountPerTenantTest`](src/test/java/com/example/tenancy/DbAccountPerTenantTest.java) |
+
+Hibernate i kod biznesowy się nie zmieniły. `TenantAccountDataSource` decyduje, **kto** pyta bazę (konto),
+a Hibernate dalej ustawia, **gdzie** są dane (`setSchema`).
+
+### Widok w `common`, który czyta schematy A, B, C, D: co zobaczy tenant A?
+
+Tenant A ma dostęp tylko do `tenant_a` i `common`. Wynik zależy od tego, **na czyich prawach** widok czyta
+tabele pod spodem:
+
+| Widok | Definicja | Wynik dla konta `tenant_a_app` |
+|---|---|---|
+| `common.all_orders_definer` | zwykły widok (domyślne zachowanie PostgreSQL) | **Działa i zwraca wiersze wszystkich tenantów.** Tabele są czytane na prawach właściciela widoku, tenantowi wystarcza `SELECT` na widoku. Jeśli nie taki był zamiar, to dziura w izolacji. |
+| `common.all_orders_invoker` | `WITH (security_invoker = true)` (PostgreSQL 15+) | **Błąd** `permission denied for table orders`. Tabele są czytane na prawach pytającego. Błąd dotyczy całego zapytania, także z `WHERE tenant_id = 'a'`. |
+| `common.my_orders` | prawa właściciela + filtr po `current_user` + `security_barrier` | **Działa, zwraca tylko wiersze tenanta A.** Jeden widok dla wszystkich, każde konto widzi swoje. |
+| `common.product_sales_total` | prawa właściciela, sam agregat bez `tenant_id` | **Działa, zwraca sumy po wszystkich tenantach**, bez dostępu do pojedynczych cudzych wierszy. |
+
+Wnioski:
+
+* Widok agregujący dane wielu tenantów **zadziała** dla konta z dostępem tylko do `common`, pod warunkiem że
+  jego właściciel ma dostęp do wszystkich schematów (tu `poc`), a widok **nie** ma `security_invoker`.
+* Wtedy jedyną granicą jest **definicja widoku**. Tenant zobaczy wszystko, co widok zwraca, więc widok musi
+  sam ograniczyć dane: filtrem po koncie (`my_orders`) albo agregacją (`product_sales_total`).
+* Agregat przy małej liczbie tenantów zdradza cudze dane: „suma wszystkich minus moje” przy dwóch tenantach
+  to dokładnie dane drugiego.
+* Widok filtrujący powinien mieć `security_barrier`, inaczej funkcja użyta przez tenanta w `WHERE` może
+  dostać cudze wiersze, zanim filtr widoku je odrzuci.
+* `reporting.all_orders` pozostaje tylko dla admina: konta tenantów nie mają `USAGE` na schemacie `reporting`.
+* Raport `per-tenant` (wariant 2 z przypadku 4) otwiera sesje poza requestem, więc działa na koncie `poc`.
+
+### Sprawdzenie
+
+Aplikacja wykonuje serię zapytań na koncie tenanta z nagłówka i pokazuje, na co baza pozwoliła:
+
+```bash
+curl -s -H "X-Tenant-Id: a" localhost:8777/api/db-accounts/checks | jq '.[] | {name, allowed, result}'
+curl -s -H "X-Tenant-Id: b" localhost:8777/api/db-accounts/checks | jq '.[] | {name, allowed, result}'
+```
+
+To samo ręcznie, zalogowany jako tenant A:
+
+```bash
+docker compose exec postgres psql -U tenant_a_app -d poc
+```
+
+```sql
+SELECT current_user;
+SELECT count(*) FROM tenant_a.orders;                 -- OK
+SELECT count(*) FROM tenant_b.orders;                 -- permission denied for schema tenant_b
+UPDATE common.product SET price = 1;                  -- permission denied for table product
+
+SELECT tenant_id, count(*) FROM common.all_orders_definer GROUP BY 1;   -- a, b, c, d: widzi wszystkich
+SELECT count(*) FROM common.all_orders_invoker;                         -- permission denied for table orders
+SELECT tenant_id, name FROM common.my_orders;                           -- tylko wiersze tenanta A
+SELECT * FROM common.product_sales_total;                               -- sumy po wszystkich tenantach
+```
+
+Uprawnienia kont i właściciele widoków:
+
+```sql
+\du
+SELECT grantee, table_schema, table_name, privilege_type FROM information_schema.role_table_grants
+WHERE grantee LIKE 'tenant%' ORDER BY 1, 2, 3, 4;
+SELECT schemaname, viewname, viewowner FROM pg_views WHERE schemaname = 'common';
+```
+
+Jeśli baza istnieje z brancha `main`, wystarczy restart aplikacji: migracje dołożą konta i widoki.
+
+---
+
 ## Migracje
 
 ```text

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog
+                            http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-latest.xsd">
+
+    <!--
+        Wariant "osobne konto w bazie na tenanta": każdy tenant dostaje własne konto (rolę z LOGIN),
+        np. tenant_a_app, które widzi TYLKO swój schemat i schemat common.
+
+        Parametry z DatabaseMigrations: ${schema} = tenant_a, ${dbUser} = tenant_a_app, ${dbPassword}, ${tenant} = a.
+        W POC konto zakłada migracja, bo aplikacja łączy się jako superuser. W prawdziwym systemie konta
+        zakłada administrator, a hasła pochodzą z sejfu (Vault, sekrety K8s), nie z changeloga.
+    -->
+    <changeSet id="tenant-db-account-role" author="poc">
+        <preConditions onFail="MARK_RAN">
+            <sqlCheck expectedResult="0">SELECT count(*) FROM pg_roles WHERE rolname = '${dbUser}'</sqlCheck>
+        </preConditions>
+        <sql>CREATE ROLE ${dbUser} LOGIN PASSWORD '${dbPassword}' IN ROLE tenant_app;</sql>
+    </changeSet>
+
+    <changeSet id="tenant-db-account-grants" author="poc">
+        <sql>
+            -- Własny schemat: wejście + pełny DML na tabelach biznesowych. Bez DDL: strukturę zmienia tylko Liquibase.
+            GRANT USAGE ON SCHEMA ${schema} TO ${dbUser};
+            GRANT SELECT, INSERT, UPDATE, DELETE ON ${schema}.orders TO ${dbUser};
+
+            -- Do schematów pozostałych tenantów konto nie dostaje NIC. W PostgreSQL brak GRANT-a = brak dostępu,
+            -- więc izolacji pilnuje baza, nawet gdyby aplikacja pomyliła tenanta.
+
+            INSERT INTO common.tenant_account (db_user, tenant_id) VALUES ('${dbUser}', '${tenant}');
+        </sql>
+    </changeSet>
+
+</databaseChangeLog>
