@@ -8,7 +8,8 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 /**
  * Które endpointy działają w imieniu tenanta.
- * {@code /api/orders/**}, {@code /api/all-orders/**} i {@code /api/db-accounts/**} wymagają nagłówka X-Tenant-Id.
+ * {@code /api/orders/**}, {@code /api/all-orders/**}, {@code /api/visible-orders/**} i {@code /api/db-accounts/**}
+ * wymagają nagłówka X-Tenant-Id.
  * {@code /api/orders/**} dodatkowo wymaga tenanta z własnym schematem (nie ogólnego).
  * {@code /api/reports/**} celowo bez tenanta: raport admina, działa na koncie właściciela bazy.
  */
@@ -28,7 +29,7 @@ class WebConfig implements WebMvcConfigurer {
     public void addInterceptors(InterceptorRegistry registry) {
         // Kolejność rejestracji = kolejność wykonania: najpierw ustalenie tenanta, potem sprawdzenie schematu.
         registry.addInterceptor(tenantInterceptor)
-                .addPathPatterns("/api/orders/**", "/api/all-orders/**", "/api/db-accounts/**");
+                .addPathPatterns("/api/orders/**", "/api/all-orders/**", "/api/visible-orders/**", "/api/db-accounts/**");
         registry.addInterceptor(ownSchemaRequiredInterceptor).addPathPatterns("/api/orders/**");
     }
 }

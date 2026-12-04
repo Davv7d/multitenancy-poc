@@ -150,6 +150,7 @@ tabele pod spodem:
 | `common.all_orders_invoker` | `WITH (security_invoker = true)` (PostgreSQL 15+) | **Błąd** `permission denied for table orders`. Tabele są czytane na prawach pytającego. Błąd dotyczy całego zapytania, także z `WHERE tenant_id = 'a'`. | wszystkie wiersze, bo ma `SELECT` na każdej tabeli |
 | `common.my_orders` | prawa właściciela + filtr po `current_user` + `security_barrier` | **Działa, zwraca tylko wiersze tenanta A.** Jeden widok dla wszystkich, każde konto widzi swoje. | zero wierszy (nie jest przypisane do żadnego tenanta) |
 | `common.product_sales_total` | prawa właściciela, sam agregat bez `tenant_id` | **Działa, zwraca sumy po wszystkich tenantach**, bez dostępu do pojedynczych cudzych wierszy. | to samo |
+| `common.visible_orders` | prawa właściciela + `has_table_privilege(current_user, ...)` w każdej gałęzi `UNION ALL` + `security_barrier` | **Działa, zwraca tylko wiersze tenanta A**, bez błędu. | wszystkie wiersze |
 
 Wnioski:
 
@@ -164,6 +165,33 @@ Wnioski:
 * Widok filtrujący powinien mieć `security_barrier`, inaczej funkcja użyta przez tenanta w `WHERE` może
   dostać cudze wiersze, zanim filtr widoku je odrzuci.
 * Raport `per-tenant` (wariant 2 z przypadku 4) otwiera sesje poza requestem, więc działa na koncie `poc`.
+
+### Odfiltrowane dane zamiast błędu
+
+Sam brak `GRANT`-a w PostgreSQL zawsze kończy się błędem, nigdy pustym wynikiem. Żeby konto dostało „to, co mu
+wolno” bez błędu, filtr musi być zapisany w widoku. `common.visible_orders` robi to według uprawnień pytającego:
+
+```sql
+SELECT 'a' AS tenant_id, ... FROM tenant_a.orders
+WHERE has_table_privilege(current_user, 'tenant_a.orders'::regclass, 'SELECT')
+UNION ALL
+SELECT 'b' AS tenant_id, ... FROM tenant_b.orders
+WHERE has_table_privilege(current_user, 'tenant_b.orders'::regclass, 'SELECT')
+...
+```
+
+* Jedynym źródłem prawdy zostają `GRANT`-y. Nowe uprawnienie od razu zmienia wynik widoku.
+* W Javie to zwykła encja JPA na widoku: [`VisibleOrder`](src/main/java/com/example/tenancy/reporting/VisibleOrder.java)
+  + Criteria API w [`VisibleOrdersQuery`](src/main/java/com/example/tenancy/reporting/VisibleOrdersQuery.java),
+  endpoint `GET /api/visible-orders`. To samo zapytanie zwraca różne wiersze zależnie od konta, bez żadnego
+  warunku w kodzie.
+* `::regclass` jest konieczne. Nazwę podaną jako tekst rozwiązuje pytający, który nie ma `USAGE` na cudzym
+  schemacie, i kończy się to błędem zamiast filtrowaniem.
+* Filtr zależy od konta połączenia, więc działa tylko przy osobnym koncie na tenanta.
+* Ciche filtrowanie ukrywa błędy konfiguracji: zapomniany `GRANT` to mniej danych w wyniku, a nie błąd.
+  Dlatego bezpośredni dostęp do tabel i `/api/all-orders` nadal kończą się odmową.
+* Row Level Security tu nie pasuje: filtruje wiersze w tabeli, do której konto już ma dostęp, więc wymagałoby
+  nadania wszystkim kontom dostępu do wszystkich schematów.
 
 ### Sprawdzenie
 
@@ -183,6 +211,13 @@ curl -s -w '\nHTTP %{http_code}\n' -H "X-Tenant-Id: a"      localhost:8777/api/a
 curl -s -w '\nHTTP %{http_code}\n' -H "X-Tenant-Id: global" localhost:8777/api/orders       # 403, brak własnego schematu
 ```
 
+Odfiltrowane dane zamiast błędu, to samo zapytanie JPA na różnych kontach:
+
+```bash
+curl -s -H "X-Tenant-Id: a"      localhost:8777/api/visible-orders | jq -r '.[].tenantId' | sort | uniq -c   # tylko a
+curl -s -H "X-Tenant-Id: global" localhost:8777/api/visible-orders | jq -r '.[].tenantId' | sort | uniq -c   # a, b, c, d
+```
+
 To samo ręcznie w bazie:
 
 ```bash
@@ -199,6 +234,7 @@ SELECT tenant_id, count(*) FROM common.all_orders_definer GROUP BY 1;   -- a, b,
 SELECT count(*) FROM common.all_orders_invoker;                         -- permission denied for table orders
 SELECT tenant_id, name FROM common.my_orders;                           -- tylko wiersze tenanta A
 SELECT * FROM common.product_sales_total;                               -- sumy po wszystkich tenantach
+SELECT tenant_id, count(*) FROM common.visible_orders GROUP BY 1;       -- tylko a, bez błędu
 ```
 
 ```bash
@@ -210,6 +246,7 @@ SELECT tenant_id, count(*) FROM reporting.all_orders GROUP BY 1;        -- a, b,
 SELECT count(*) FROM tenant_c.orders;                                   -- OK, odczyt każdego schematu
 UPDATE tenant_c.orders SET quantity = 0;                                -- permission denied for table orders
 SELECT count(*) FROM common.all_orders_invoker;                         -- OK, w odróżnieniu od tenanta A
+SELECT tenant_id, count(*) FROM common.visible_orders GROUP BY 1;       -- a, b, c, d
 ```
 
 Uprawnienia kont i właściciele widoków:

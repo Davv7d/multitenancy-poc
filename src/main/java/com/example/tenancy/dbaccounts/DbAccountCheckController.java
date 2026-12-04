@@ -59,6 +59,8 @@ class DbAccountCheckController {
                 query("view-invoker",
                         "SELECT tenant_id, count(*) AS orders FROM common.all_orders_invoker GROUP BY tenant_id ORDER BY tenant_id"),
                 query("view-my-orders", "SELECT tenant_id, name FROM common.my_orders ORDER BY name"),
+                query("view-visible",
+                        "SELECT tenant_id, count(*) AS orders FROM common.visible_orders GROUP BY tenant_id ORDER BY tenant_id"),
                 query("view-aggregate", "SELECT * FROM common.product_sales_total ORDER BY product_code")));
         return checks;
     }

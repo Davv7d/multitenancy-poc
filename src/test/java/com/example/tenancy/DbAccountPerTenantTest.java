@@ -95,6 +95,22 @@ class DbAccountPerTenantTest {
     }
 
     @Test
+    void viewFilteredByTablePrivileges_returnsRowsTheAccountMayReadInsteadOfFailing() {
+        check("a", "view-visible", "result[*].tenant_id").containsExactly("a");
+        check("b", "view-visible", "result[*].tenant_id").containsExactly("b");
+        check("global", "view-visible", "result[*].tenant_id").containsExactly("a", "b", "c", "d");
+    }
+
+    @Test
+    void sameJpaQueryOnFilteringView_returnsDifferentRowsPerDatabaseAccount() {
+        assertThat(visibleOrders("a")).hasStatusOk().bodyJson()
+                .extractingPath("$[*].tenantId").asArray().isNotEmpty().containsOnly("a");
+
+        assertThat(visibleOrders("global")).hasStatusOk().bodyJson()
+                .extractingPath("$[*].tenantId").asArray().contains("a", "b", "c", "d");
+    }
+
+    @Test
     void aggregateView_givesTenantTotalsOverAllTenantsWithoutAccessToTheirRows() {
         check("a", "view-aggregate", "allowed").containsExactly(true);
         check("a", "view-aggregate", "result[*].product_code").contains("P001", "P002", "P003", "P004");
@@ -107,6 +123,10 @@ class DbAccountPerTenantTest {
                 .bodyJson()
                 .extractingPath("$[?(@.name == '%s')].%s".formatted(name, field))
                 .asArray();
+    }
+
+    private MvcTestResult visibleOrders(String tenant) {
+        return mvc.get().uri("/api/visible-orders").header("X-Tenant-Id", tenant).exchange();
     }
 
     private MvcTestResult allOrders(String tenant, String query) {
